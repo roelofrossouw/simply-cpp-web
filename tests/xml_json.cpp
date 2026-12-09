@@ -102,6 +102,9 @@ int main() {
         sc::web::xml_json_options o;
         o.encoding = "UTF-8"; // the text is UTF-8, whatever it declares (as a database's is)
         CHECK_EQ(json("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>\xC3\xA9</a>", o), std::string{"{\"a\":\"\xC3\xA9\"}"});
+        CHECK_EQ(json("\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"utf-8\"?><a>1</a>", o), std::string{R"({"a":"1"})"}); // its byte order mark too
+        o.encoding = "utf8";
+        CHECK_EQ(json("\xEF\xBB\xBF<a>1</a>", o), std::string{R"({"a":"1"})"});
     }
 
     SECTION("Mistakes throw sc::web::error");

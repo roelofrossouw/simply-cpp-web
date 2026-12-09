@@ -8,6 +8,7 @@
 #include <libxml/tree.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -329,8 +330,15 @@ namespace sc::web {
         };
     }
 
-    std::string xml_to_json(const std::string_view xml, const xml_json_options &options) {
+    std::string xml_to_json(std::string_view xml, const xml_json_options &options) {
         initialise();
+        // A UTF-8 byte order mark: libxml2 skips it only when it finds the encoding itself
+        if (!options.encoding.empty() && xml.starts_with("\xEF\xBB\xBF")) {
+            std::string name = options.encoding;
+            std::erase(name, '-');
+            std::transform(name.begin(), name.end(), name.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
+            if (name == "UTF8") xml.remove_prefix(3);
+        }
         const std::unique_ptr<xmlParserCtxt, context_deleter> context{xmlNewParserCtxt()};
         if (!context) throw error{"sc::web: out of memory"};
         // As document::parse(): no network, no external DTD or entity; errors kept, not printed.
