@@ -107,6 +107,53 @@ int main() {
         CHECK_EQ(json("\xEF\xBB\xBF<a>1</a>", o), std::string{R"({"a":"1"})"});
     }
 
+    // Synthetic documents shaped like the replies the converter is for (no real data)
+    SECTION("An ISO 20022 pain.002 status report: default namespace, repeated blocks, Ccy attributes");
+    {
+        const std::string pain = R"(<?xml version="1.0" encoding="UTF-8"?>)"
+                                 R"(<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.03" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">)"
+                                 R"(<CstmrPmtStsRpt><GrpHdr><MsgId>STS-0001</MsgId><CreDtTm>2026-01-02T03:04:05</CreDtTm></GrpHdr>)"
+                                 R"(<OrgnlGrpInfAndSts><OrgnlMsgId>BATCH-01</OrgnlMsgId><OrgnlNbOfTxs>3</OrgnlNbOfTxs><GrpSts>PART</GrpSts></OrgnlGrpInfAndSts>)"
+                                 R"(<OrgnlPmtInfAndSts><OrgnlPmtInfId>PMT-1</OrgnlPmtInfId>)"
+                                 R"(<TxInfAndSts><OrgnlEndToEndId>E2E-1</OrgnlEndToEndId><TxSts>ACCP</TxSts>)"
+                                 R"(<OrgnlTxRef><Amt><InstdAmt Ccy="ZAR">100.00</InstdAmt></Amt></OrgnlTxRef></TxInfAndSts>)"
+                                 R"(<TxInfAndSts><OrgnlEndToEndId>E2E-2</OrgnlEndToEndId><TxSts>RJCT</TxSts>)"
+                                 R"(<StsRsnInf><Rsn><Cd>AC01</Cd></Rsn><AddtlInf>Account 0012 closed</AddtlInf></StsRsnInf>)"
+                                 R"(<OrgnlTxRef><Amt><InstdAmt Ccy="ZAR">25.50</InstdAmt></Amt></OrgnlTxRef></TxInfAndSts></OrgnlPmtInfAndSts>)"
+                                 R"(<OrgnlPmtInfAndSts><OrgnlPmtInfId>PMT-2</OrgnlPmtInfId>)"
+                                 R"(<TxInfAndSts><OrgnlEndToEndId>E2E-3</OrgnlEndToEndId><TxSts>ACCP</TxSts></TxInfAndSts></OrgnlPmtInfAndSts>)"
+                                 R"(</CstmrPmtStsRpt></Document>)";
+        const std::string pmt1 = R"({"OrgnlPmtInfId":"PMT-1","TxInfAndSts":[{"OrgnlEndToEndId":"E2E-1","TxSts":"ACCP","OrgnlTxRef":{"Amt":{"InstdAmt":{"@Ccy":"ZAR","#text":"100.00"}}}},)"
+                                 R"({"OrgnlEndToEndId":"E2E-2","TxSts":"RJCT","StsRsnInf":{"Rsn":{"Cd":"AC01"},"AddtlInf":"Account 0012 closed"},"OrgnlTxRef":{"Amt":{"InstdAmt":{"@Ccy":"ZAR","#text":"25.50"}}}}]})";
+        const std::string head = R"({"Document":{"CstmrPmtStsRpt":{"GrpHdr":{"MsgId":"STS-0001","CreDtTm":"2026-01-02T03:04:05"},)"
+                                 R"("OrgnlGrpInfAndSts":{"OrgnlMsgId":"BATCH-01","OrgnlNbOfTxs":"3","GrpSts":"PART"},"OrgnlPmtInfAndSts":[)";
+        // A single TxInfAndSts is an object by default ...
+        CHECK_EQ(json(pain), head + pmt1 + R"(,{"OrgnlPmtInfId":"PMT-2","TxInfAndSts":{"OrgnlEndToEndId":"E2E-3","TxSts":"ACCP"}}]}}})");
+        // ... and an array when named, so every block reads the same way
+        sc::web::xml_json_options o;
+        o.arrays = {"OrgnlPmtInfAndSts", "TxInfAndSts"};
+        CHECK_EQ(json(pain, o), head + pmt1 + R"(,{"OrgnlPmtInfId":"PMT-2","TxInfAndSts":[{"OrgnlEndToEndId":"E2E-3","TxSts":"ACCP"}]}]}}})");
+        o.root = "OrgnlGrpInfAndSts";
+        o.types = true;
+        CHECK_EQ(json(pain, o), std::string{R"({"OrgnlMsgId":"BATCH-01","OrgnlNbOfTxs":3,"GrpSts":"PART"})"}); // root: the element's own value
+    }
+
+    SECTION("A DMARC aggregate report: records and DKIM results as arrays when named");
+    {
+        const std::string dmarc = R"(<?xml version="1.0"?><feedback><report_metadata><org_name>example.net</org_name><report_id>r-1</report_id>)"
+                                  R"(<date_range><begin>1700000000</begin><end>1700086399</end></date_range></report_metadata>)"
+                                  R"(<policy_published><domain>example.com</domain><p>none</p></policy_published>)"
+                                  R"(<record><row><source_ip>192.0.2.10</source_ip><count>2</count></row>)"
+                                  R"(<auth_results><dkim><domain>example.com</domain><result>pass</result></dkim><spf><domain>example.com</domain><result>pass</result></spf></auth_results></record>)"
+                                  R"(</feedback>)";
+        sc::web::xml_json_options o;
+        o.arrays = {"record", "dkim"};
+        o.types = true;
+        CHECK_EQ(json(dmarc, o), std::string{R"({"feedback":{"report_metadata":{"org_name":"example.net","report_id":"r-1","date_range":{"begin":1700000000,"end":1700086399}},)"
+                                             R"("policy_published":{"domain":"example.com","p":"none"},"record":[{"row":{"source_ip":"192.0.2.10","count":2},)"
+                                             R"("auth_results":{"dkim":[{"domain":"example.com","result":"pass"}],"spf":{"domain":"example.com","result":"pass"}}}]}})"});
+    }
+
     SECTION("Mistakes throw sc::web::error");
     CHECK_THROWS_AS(json("<a><b></a>"), sc::web::error);
     CHECK_THROWS_AS(json(""), sc::web::error);

@@ -28,8 +28,8 @@ int main() {
     CHECK_EQ(json(R"(a:2:{i:0;s:1:"x";i:1;b:1;})"), std::string{R"(["x",true])"});
     CHECK_EQ(json(R"(a:2:{i:1;s:1:"x";i:0;b:1;})"), std::string{R"({"1":"x","0":true})"});
     CHECK_EQ(json(R"(a:2:{i:0;a:1:{i:0;i:5;}i:1;a:1:{s:1:"k";N;}})"), std::string{R"([[5],{"k":null}])"});
-    CHECK_EQ(json(R"(a:3:{s:14:"1WebLookupDate";s:2:"x;";s:6:"Result";a:1:{s:8:"response";s:7:"<a>1</a";}i:7;d:2.5;})"),
-             std::string{R"({"1WebLookupDate":"x;","Result":{"response":"<a>1</a"},"7":2.5})"});
+    CHECK_EQ(json(R"(a:3:{s:10:"LookupDate";s:2:"x;";s:6:"Result";a:1:{s:8:"response";s:7:"<a>1</a";}i:7;d:2.5;})"),
+             std::string{R"({"LookupDate":"x;","Result":{"response":"<a>1</a"},"7":2.5})"});
 
     SECTION("Objects: always objects, private and protected markers gone");
     CHECK_EQ(json(R"(O:8:"stdClass":0:{})"), std::string{"{}"});
