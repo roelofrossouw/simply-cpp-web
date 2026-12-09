@@ -27,6 +27,10 @@ add_sc_object(style)
 # HTML character references, encoded and decoded as Perl's HTML::HTML5::Entities does; plain C++.
 add_sc_object(html_entities)
 add_sc_object(xml LINK_LIBRARIES LibXml2::LibXml2 PUBLIC_LINK_LIBRARIES LibXml2::LibXml2)
+# XML as compact JSON (SOAP replies into jsonb): one converter for sc-phplib and sc-pglib alike.
+add_sc_object(xml_json LINK_LIBRARIES LibXml2::LibXml2 PUBLIC_LINK_LIBRARIES LibXml2::LibXml2)
+# PHP's serialize() format as JSON; plain C++.
+add_sc_object(php_serialize)
 # Markdown as HTML (CommonMark and GitHub's tables, strikethrough, task lists, autolinks).
 add_sc_object(markdown LINK_LIBRARIES md4c::md4c PUBLIC_LINK_LIBRARIES md4c::md4c)
 

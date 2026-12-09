@@ -1,7 +1,7 @@
 # simply-cpp-web
 
 C++20 reading of the web's document formats, through ranges that feel like the
-standard library's. XML now, on [libxml2](https://gitlab.gnome.org/GNOME/libxml2)
+standard library's. XML (and XML as JSON) now, on [libxml2](https://gitlab.gnome.org/GNOME/libxml2)
 (the parser PostgreSQL, the GNOME desktop and much of Linux use); HTML, and CSS
 for styles, are planned. sc-graphics reads SVG with it into an `sc::graphics::drawing`.
 
@@ -70,6 +70,36 @@ a file (no external DTD or entity), and libxml2 limits how far a document's
 own entities may expand. Those entities, the predefined ones and character
 references are decoded in text and values; text in another encoding comes as
 UTF-8.
+
+## XML as JSON
+
+`xml_json.h` turns a document into compact JSON text, written straight from libxml2's tree: keys in
+a fixed order, numbers as written, so the same document and options always give the same bytes.
+sc-phplib's `SC\Xml::toJson()` and sc-pglib's `sc_xml_to_jsonb()` both use it, so a SOAP reply
+converted in PHP and a stored one converted in SQL match.
+
+- A SOAP Envelope (1.1 or 1.2) gives its Body's value; any other document is `{"Root": value}`.
+- Namespace prefixes go (`a:Name` is `"Name"`), and so do `xmlns` declarations.
+- An element with only text is that text, as a string; with nothing (or only white space), or
+  `xsi:nil="true"`, it's `null`.
+- Otherwise it's an object: `"@name"` for each attribute, then each child element in the order it
+  first appears (an array when it's repeated), then `"#text"` for text beside the elements.
+
+```cpp
+#include <sc/web/xml_json.h>
+
+sc::web::xml_to_json(R"(<a x="1"><b>2</b><b/><c>04</c></a>)");   // {"a":{"@x":"1","b":["2",null],"c":"04"}}
+
+sc::web::xml_json_options options;
+options.root = "VehicleValue";      // start at the first such element, at any depth
+options.arrays = {"Item"};          // always arrays, even when there's one
+options.types = true;               // true/false and plain numbers (not "04") as JSON's
+sc::web::xml_to_json(reply, options);
+```
+
+Text that isn't well-formed XML throws `sc::web::error`; nothing is ever fetched. `php_serialize.h`
+reads PHP's `serialize()` format the same way, as `json_encode()` would write it:
+`sc::web::php_unserialize_json(R"(a:2:{i:0;s:1:"x";i:1;b:1;})")` is `["x",true]`.
 
 ## HTML character references
 
