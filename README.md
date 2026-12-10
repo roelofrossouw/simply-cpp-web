@@ -117,6 +117,37 @@ An element whose attributes all go reads as if it had none (`<Mass i:type="x">15
 `"@type"` dropped is `"1500"`). In arrays only `{}` and `[]` items go: `null` and `""` items keep
 their place, and `drop_values` leaves items alone.
 
+`xml_json_shape` (since 3.4) changes the JSON's shape, in the same pass:
+
+```cpp
+sc::web::xml_json_shape shape;
+shape.root_fallback = true;                           // options.root missing: the whole document
+shape.keep_keys = {"Vehicle/Make", "Vehicle/@n"};     // only these (and what holds them)
+shape.unwrap = {"Vehicles"};                          // {"Vehicles":{"Vehicle":[...]}} is {"Vehicles":[...]}
+shape.rename = {{"VinOrChassis", "vin"}};             // pattern -> key written
+shape.attribute_prefix = "_";                         // "@" by default; text_key "#text"
+shape.attributes = false;                             // no attributes at all
+shape.date_only = true;                               // 2024-05-01T00:00:00 is 2024-05-01
+shape.pretty = true;                                  // as PHP's JSON_PRETTY_PRINT
+shape.max_bytes = 10'000'000;                         // larger, or nested deeper than max_depth: throws
+sc::web::xml_to_json(reply, options, filter, shape);
+```
+
+Key patterns take a path too: `"Vehicle/Owner"` is an Owner key inside a Vehicle key at any depth,
+`"/R/Id"` starts at the top; `options.root` takes element paths the same way (`"Result/response"`).
+Every pattern sees the names as they were, before `rename`.
+
+```cpp
+sc::web::xml_to_json_rows(report, "TxInfAndSts", options, filter, shape);  // each such element's JSON
+sc::web::is_xml(text);                                                     // well-formed, never throws
+sc::web::json_to_xml(R"({"a":{"@x":"1","b":[2.50,null]}})");               // <?xml ...?><a x="1"><b>2.50</b><b/></a>
+sc::web::json_to_xml(json, {.soap = true, .ns = "http://tempuri.org/"});   // in a SOAP 1.1 Envelope's Body
+```
+
+`json_to_xml` writes what `xml_to_json` reads back: keys elements in order, `"@name"` attributes,
+`"#text"` text, arrays repeated elements, null an empty element (or `xsi:nil` with `nil`), numbers as
+written.
+
 Text that isn't well-formed XML throws `sc::web::error`; nothing is ever fetched. `php_serialize.h`
 reads PHP's `serialize()` format the same way, as `json_encode()` would write it:
 `sc::web::php_unserialize_json(R"(a:2:{i:0;s:1:"x";i:1;b:1;})")` is `["x",true]`.

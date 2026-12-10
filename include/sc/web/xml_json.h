@@ -2,8 +2,10 @@
 
 #include <sc/web/xml.h>
 
+#include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace sc::web {
@@ -14,8 +16,11 @@ namespace sc::web {
         bool soap = true;
         /// Start at the first element with this local name (document order, any depth): the result
         /// is its value, or null when there's none. Empty: the whole document (or its SOAP Body).
+        /// Since 3.4 also a path of local names, "Result/response" (its parents' names, any depth)
+        /// or "/Envelope/Body/R" (from the document's root element), each part with * and ?.
         std::string root;
-        /// Elements (local names) that are always arrays, even when there's one of them.
+        /// Elements that are always arrays, even when there's one of them: local names, or (since
+        /// 3.4) key patterns as xml_json_filter describes them.
         std::vector<std::string> arrays;
         /// Text that is exactly true or false becomes a JSON boolean, and a plain decimal number
         /// (-?(0|[1-9][0-9]*)(.[0-9]+)?, not -0) a JSON number, as written. Off: everything is a
@@ -31,7 +36,9 @@ namespace sc::web {
     /// What xml_to_json() leaves out or changes as it writes (sc-web 3.3). A separate struct, so
     /// xml_json_options keeps its layout. Patterns ("keys") take * (any run) and ? (one character)
     /// and match a whole JSON key: "@name" for an attribute, the element's name (with its prefix when
-    /// options.prefixes is on), "#text".
+    /// options.prefixes is on), "#text". Since 3.4 a pattern with / matches the key's path, as written
+    /// before any renaming: "Vehicle/Owner" is an Owner key inside a Vehicle key, at any depth, and
+    /// "/R/Id" starts at the top (array items add no part).
     struct xml_json_filter {
         /// Leave out every key whose value is null, "", {} or [] (xsi:nil="true" elements included),
         /// at every level, and so any object or array that becomes empty. In an array only {} and []
@@ -56,6 +63,35 @@ namespace sc::web {
         std::vector<std::string> type_keys;
         /// Text under keys these patterns match is never typed (codes with leading zeros, say).
         std::vector<std::string> string_keys;
+    };
+
+    /// More of what xml_to_json() does as it writes (sc-web 3.4); a struct of its own, so the
+    /// others keep their layout. Key patterns as xml_json_filter describes them.
+    struct xml_json_shape {
+        /// options.root not found: convert as if there were no root, instead of giving null.
+        bool root_fallback = false;
+        /// Keep only keys these patterns match (all of their value), and the objects and arrays on
+        /// the way to them; everything else goes.
+        std::vector<std::string> keep_keys;
+        /// An element these patterns match whose content is only elements of one name becomes the
+        /// array of their values: {"Vehicles":{"Vehicle":[...]}} is {"Vehicles":[...]}.
+        std::vector<std::string> unwrap;
+        /// Key pattern -> the key written instead (the first that matches). Other patterns still
+        /// see the names as they were.
+        std::vector<std::pair<std::string, std::string>> rename;
+        /// What starts an attribute's key, and the key of text beside elements.
+        std::string attribute_prefix = "@";
+        std::string text_key = "#text";
+        /// false: attributes are left out altogether.
+        bool attributes = true;
+        /// A date and time at midnight (2024-05-01T00:00:00, with .000, Z or +02:00 too) is the date.
+        bool date_only = false;
+        /// Indented, as PHP's JSON_PRETTY_PRINT writes (four spaces, "key": value).
+        bool pretty = false;
+        /// Above this many bytes of XML, or elements nested deeper than this, throw sc::web::error
+        /// (0: no limit of its own; libxml2 still stops at 256 levels).
+        std::size_t max_bytes = 0;
+        std::size_t max_depth = 0;
     };
 
     /// XML as compact JSON text: no white space, keys in a fixed order, numbers as written, so the
@@ -85,4 +121,48 @@ namespace sc::web {
     ///     f.drop_keys = {"*Specified"};
     ///     sc::web::xml_to_json("<a><b/><cSpecified>true</cSpecified><d>1</d></a>", {}, f);   // {"a":{"d":"1"}}
     [[nodiscard]] std::string xml_to_json(std::string_view xml, const xml_json_options &options, const xml_json_filter &filter);
+
+    /// The same, shaped (sc-web 3.4).
+    [[nodiscard]] std::string xml_to_json(std::string_view xml, const xml_json_options &options, const xml_json_filter &filter,
+                                          const xml_json_shape &shape);
+
+    /// Every element element names (a local name or a path, as options.root takes; not looking
+    /// inside one found), each as the JSON of its value, in document order: one row for each
+    /// <TxInfAndSts> of a pain.002 report, say. With strip_empty, values that come out null are left
+    /// out. options.root is not used. Throws sc::web::error as xml_to_json() does.
+    [[nodiscard]] std::vector<std::string> xml_to_json_rows(std::string_view xml, std::string_view element, const xml_json_options &options = {},
+                                                            const xml_json_filter &filter = {}, const xml_json_shape &shape = {});
+
+    /// Whether the text is well-formed XML with a root element (encoding as xml_json_options has it).
+    /// Never throws.
+    [[nodiscard]] bool is_xml(std::string_view xml, const std::string &encoding = {}) noexcept;
+
+    /// How json_to_xml() writes a document.
+    struct json_xml_options {
+        /// The root element's name. Empty: the JSON must be an object with one key (not an
+        /// attribute or text key), which is the root, unless soap is on.
+        std::string root;
+        /// Wrap it in a SOAP 1.1 Envelope's Body (as soap:Envelope); then the object may have several keys.
+        bool soap = false;
+        /// A default namespace (xmlns="...") on the top element(s).
+        std::string ns;
+        /// Start with <?xml version="1.0" encoding="UTF-8"?>.
+        bool declaration = true;
+        /// null as xsi:nil="true" (with its namespace on that element); false: an empty element.
+        bool nil = false;
+        /// As xml_json_shape's: which keys are attributes, and which is text beside elements.
+        std::string attribute_prefix = "@";
+        std::string text_key = "#text";
+        /// Indented by two spaces (elements that hold text beside elements stay on one line).
+        bool pretty = false;
+    };
+
+    /// JSON as XML, the way xml_to_json() reads it back: an object's keys are elements in order,
+    /// "@name" attributes, "#text" text; an array repeats its key's element; null an empty element;
+    /// numbers as written (2.50 stays 2.50), true and false as text. Throws sc::web::error for text
+    /// that isn't JSON, a key that isn't an XML name, an array directly in an array, or a character
+    /// XML 1.0 can't hold.
+    ///
+    ///     sc::web::json_to_xml(R"({"a":{"@x":"1","b":["2",null]}})", {.declaration = false});   // <a x="1"><b>2</b><b/></a>
+    [[nodiscard]] std::string json_to_xml(std::string_view json, const json_xml_options &options = {});
 }

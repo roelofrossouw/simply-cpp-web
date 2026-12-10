@@ -11,6 +11,20 @@ namespace {
     std::string filtered(const std::string &xml, const sc::web::xml_json_filter &filter, const sc::web::xml_json_options &options = {}) {
         return sc::web::xml_to_json(xml, options, filter);
     }
+    std::string shaped(const std::string &xml, const sc::web::xml_json_shape &shape, const sc::web::xml_json_options &options = {},
+                       const sc::web::xml_json_filter &filter = {}) {
+        return sc::web::xml_to_json(xml, options, filter, shape);
+    }
+    std::string rows(const std::string &xml, const std::string &element, const sc::web::xml_json_options &options = {},
+                     const sc::web::xml_json_filter &filter = {}, const sc::web::xml_json_shape &shape = {}) {
+        std::string all;
+        for (const auto &row: sc::web::xml_to_json_rows(xml, element, options, filter, shape)) all += row + "\n";
+        return all;
+    }
+    std::string xml_of(const std::string &json, sc::web::json_xml_options options = {}) {
+        options.declaration = false;
+        return sc::web::json_to_xml(json, options);
+    }
 }
 
 int main() {
@@ -282,6 +296,229 @@ int main() {
                           R"(<Date>0001-01-01T00:00:00</Date><DateFieldSpecified>false</DateFieldSpecified><Make i:type="t">X</Make><Opt i:nil="true"/>)"
                           R"(<List/><Items><Item><Code/></Item><Item><Code>A</Code></Item></Items></R></s:Body></s:Envelope>)", f),
                  std::string{R"({"R":{"Make":"X","Items":{"Item":[{"Code":"A"}]}}})"});
+    }
+
+    SECTION("root as a path: parents' names, any depth or from the top; * and ?");
+    {
+        const std::string doc = R"(<a><x><id>1</id></x><y><id>2</id><z><id>3</id></z></y></a>)";
+        sc::web::xml_json_options o;
+        o.root = "y/id";
+        CHECK_EQ(json(doc, o), std::string{R"("2")"});
+        o.root = "z/id";
+        CHECK_EQ(json(doc, o), std::string{R"("3")"});
+        o.root = "/a/y/id";
+        CHECK_EQ(json(doc, o), std::string{R"("2")"});
+        o.root = "/y/id"; // y isn't the document's root element
+        CHECK_EQ(json(doc, o), std::string{"null"});
+        o.root = "?/id";
+        CHECK_EQ(json(doc, o), std::string{R"("1")"});
+    }
+
+    SECTION("root_fallback: the whole document when root isn't there");
+    {
+        sc::web::xml_json_options o;
+        o.root = "Missing";
+        sc::web::xml_json_shape sh;
+        sh.root_fallback = true;
+        CHECK_EQ(shaped(soap, sh, o), json(soap));
+        o.root = "Res";
+        CHECK_EQ(shaped(soap, sh, o), json(soap, o));
+    }
+
+    SECTION("Key patterns with paths: arrays, drop_keys, types by where a key is");
+    {
+        const std::string doc = R"(<a><v><o>1</o><id>01</id></v><w><o>2</o><id>02</id></w><o>3</o></a>)";
+        sc::web::xml_json_options o;
+        o.arrays = {"v/o"};
+        CHECK_EQ(json(doc, o), std::string{R"({"a":{"v":{"o":["1"],"id":"01"},"w":{"o":"2","id":"02"},"o":"3"}})"});
+        o.arrays = {"/a/o"};
+        CHECK_EQ(json(doc, o), std::string{R"({"a":{"v":{"o":"1","id":"01"},"w":{"o":"2","id":"02"},"o":["3"]}})"});
+        sc::web::xml_json_filter f;
+        f.drop_keys = {"w/*", "a/o"};
+        CHECK_EQ(filtered(doc, f), std::string{R"({"a":{"v":{"o":"1","id":"01"},"w":null}})"}); // w's content gone, so w is null
+        f = {};
+        f.type_keys = {"v/*"};
+        CHECK_EQ(filtered(doc, f), std::string{R"({"a":{"v":{"o":1,"id":"01"},"w":{"o":"2","id":"02"},"o":"3"}})"});
+        f.type_keys = {"o"};
+        f.string_keys = {"/a/o"};
+        CHECK_EQ(filtered(doc, f), std::string{R"({"a":{"v":{"o":1,"id":"01"},"w":{"o":2,"id":"02"},"o":"3"}})"});
+        f = {};
+        f.drop_keys = {"v/@k", "w/#text"};
+        CHECK_EQ(filtered(R"(<a><v k="1" j="2"/><w k="1">t<x/></w></a>)", f), std::string{R"({"a":{"v":{"@j":"2"},"w":{"@k":"1","x":null}}})"});
+    }
+
+    SECTION("keep_keys: what matches, with the objects and arrays on the way to it");
+    {
+        const std::string doc = R"(<r><v n="1"><make>A</make><vin>X1</vin><o><name>P</name><id>7</id></o></v><v n="2"><make>B</make><vin>X2</vin></v><t>9</t></r>)";
+        sc::web::xml_json_shape sh;
+        sh.keep_keys = {"make", "o"};
+        CHECK_EQ(shaped(doc, sh), std::string{R"({"r":{"v":[{"make":"A","o":{"name":"P","id":"7"}},{"make":"B"}]}})"});
+        sh.keep_keys = {"v/@n", "/r/t"};
+        CHECK_EQ(shaped(doc, sh), std::string{R"({"r":{"v":[{"@n":"1"},{"@n":"2"}],"t":"9"}})"});
+        sh.keep_keys = {"nothing"};
+        CHECK_EQ(shaped(doc, sh), std::string{"{}"});
+        sc::web::xml_json_filter f;
+        f.strip_empty = true;
+        CHECK_EQ(shaped(doc, sh, {}, f), std::string{"null"});
+        sh.keep_keys = {"r"}; // the root: everything
+        CHECK_EQ(shaped(doc, sh), json(doc));
+        sh.keep_keys = {"#text"};
+        CHECK_EQ(shaped(R"(<a><b x="1">t<c/></b></a>)", sh), std::string{R"({"a":{"b":{"#text":"t"}}})"});
+    }
+
+    SECTION("unwrap: a wrapper of one kind of element is their array");
+    {
+        sc::web::xml_json_shape sh;
+        sh.unwrap = {"Vehicles", "Items"};
+        CHECK_EQ(shaped(R"(<r><Vehicles><Vehicle><id>1</id></Vehicle><Vehicle><id>2</id></Vehicle></Vehicles><Items><Item>a</Item></Items>)"
+                        R"(<Other><Vehicle>1</Vehicle></Other></r>)", sh),
+                 std::string{R"({"r":{"Vehicles":[{"id":"1"},{"id":"2"}],"Items":["a"],"Other":{"Vehicle":"1"}}})"});
+        // Attributes, text, or two kinds of element: left as they are
+        CHECK_EQ(shaped(R"(<r><Items n="1"><Item>a</Item></Items></r>)", sh), std::string{R"({"r":{"Items":{"@n":"1","Item":"a"}}})"});
+        CHECK_EQ(shaped(R"(<r><Items><Item>a</Item><Count>1</Count></Items></r>)", sh), std::string{R"({"r":{"Items":{"Item":"a","Count":"1"}}})"});
+        CHECK_EQ(shaped(R"(<r><Items/></r>)", sh), std::string{R"({"r":{"Items":null}})"});
+        // Patterns inside still see the element names
+        sc::web::xml_json_filter f;
+        f.drop_keys = {"Item/x"};
+        CHECK_EQ(shaped(R"(<r><Items><Item><x>1</x><y>2</y></Item></Items></r>)", sh, {}, f), std::string{R"({"r":{"Items":[{"y":"2"}]}})"});
+        // A repeated wrapper: each unwrapped
+        CHECK_EQ(shaped(R"(<r><Items><Item>a</Item></Items><Items><Item>b</Item><Item>c</Item></Items></r>)", sh), std::string{R"({"r":{"Items":[["a"],["b","c"]]}})"});
+    }
+
+    SECTION("rename: the first pattern that matches; other patterns see the old names");
+    {
+        sc::web::xml_json_shape sh;
+        sh.rename = {{"VinOrChassis", "vin"}, {"@type", "kind"}, {"v/#text", "value"}, {"/r", "root"}};
+        sc::web::xml_json_filter f;
+        f.type_keys = {"VinOrChassis"};
+        CHECK_EQ(shaped(R"(<r><VinOrChassis>123</VinOrChassis><v type="t">x<y/></v></r>)", sh, {}, f), std::string{R"({"root":{"vin":123,"v":{"kind":"t","y":null,"value":"x"}}})"});
+    }
+
+    SECTION("attribute_prefix, text_key, attributes off");
+    {
+        sc::web::xml_json_shape sh;
+        sh.attribute_prefix = "_";
+        sh.text_key = "value";
+        CHECK_EQ(shaped(R"(<a x="1">t<b/></a>)", sh), std::string{R"({"a":{"_x":"1","b":null,"value":"t"}})"});
+        sh.attribute_prefix = "";
+        CHECK_EQ(shaped(R"(<a x="1"/>)", sh), std::string{R"({"a":{"x":"1"}})"});
+        sc::web::xml_json_filter f;
+        f.drop_keys = {"_x"};
+        sh.attribute_prefix = "_";
+        CHECK_EQ(shaped(R"(<a x="1" y="2"/>)", sh, {}, f), std::string{R"({"a":{"_y":"2"}})"});
+        sh = {};
+        sh.attributes = false;
+        CHECK_EQ(shaped(R"(<a x="1"><b y="2">3</b><c z="1"/></a>)", sh), std::string{R"({"a":{"b":"3","c":null}})"});
+    }
+
+    SECTION("date_only: midnight is the date; other times stay");
+    {
+        sc::web::xml_json_shape sh;
+        sh.date_only = true;
+        CHECK_EQ(shaped(R"(<a d="2024-05-01T00:00:00"><b>2024-05-01T00:00:00</b><c>2024-05-01T00:00:00.000</c><d>2024-05-01T00:00:00+02:00</d>)"
+                        R"(<e>2024-05-01T00:00:00Z</e><f>2024-05-01T00:00:01</f><g>2024-05-01T00:00:00.</g><h>2024-05-01T00:00:00+2</h></a>)", sh),
+                 std::string{R"({"a":{"@d":"2024-05-01","b":"2024-05-01","c":"2024-05-01","d":"2024-05-01","e":"2024-05-01","f":"2024-05-01T00:00:01",)"
+                             R"("g":"2024-05-01T00:00:00.","h":"2024-05-01T00:00:00+2"}})"});
+        sc::web::xml_json_filter f; // drop_values sees the text as it was
+        f.drop_values = {"0001-01-01T00:00:00"};
+        CHECK_EQ(shaped("<a><b>0001-01-01T00:00:00</b><c>0001-01-01T00:00:00Z</c></a>", sh, {}, f), std::string{R"({"a":{"c":"0001-01-01"}})"});
+    }
+
+    SECTION("pretty: as PHP's JSON_PRETTY_PRINT");
+    {
+        sc::web::xml_json_shape sh;
+        sh.pretty = true;
+        CHECK_EQ(shaped(R"(<a x="1"><b>2</b><b/><c>a,b:{"}</c><e><f/></e></a>)", sh),
+                 std::string{"{\n    \"a\": {\n        \"@x\": \"1\",\n        \"b\": [\n            \"2\",\n            null\n        ],\n        \"c\": \"a,b:{\\\"}\",\n"
+                             "        \"e\": {\n            \"f\": null\n        }\n    }\n}"});
+        sc::web::xml_json_filter f;
+        f.strip_empty = true;
+        CHECK_EQ(shaped("<a><b/></a>", sh, {}, f), std::string{"null"});
+        sh.keep_keys = {"x"};
+        CHECK_EQ(shaped("<a><b/></a>", sh), std::string{"{}"});
+    }
+
+    SECTION("max_bytes and max_depth throw");
+    {
+        sc::web::xml_json_shape sh;
+        sh.max_bytes = 10;
+        CHECK_EQ(shaped("<a>1</a>", sh), std::string{R"({"a":"1"})"});
+        CHECK_THROWS_AS(shaped("<a>12345</a>", sh), sc::web::error);
+        sh = {};
+        sh.max_depth = 2;
+        CHECK_EQ(shaped("<a><b>1</b></a>", sh), std::string{R"({"a":{"b":"1"}})"});
+        CHECK_THROWS_AS(shaped("<a><b><c/></b></a>", sh), sc::web::error);
+    }
+
+    SECTION("rows: each element named, its value with the options");
+    {
+        const std::string report = R"(<Doc xmlns="urn:iso"><Rpt><Tx><Id>1</Id><Sts>ACCP</Sts></Tx><Tx><Id>2</Id><Sts/></Tx></Rpt><Other><Tx><Id>3</Id></Tx></Other></Doc>)";
+        CHECK_EQ(rows(report, "Tx"), std::string{"{\"Id\":\"1\",\"Sts\":\"ACCP\"}\n{\"Id\":\"2\",\"Sts\":null}\n{\"Id\":\"3\"}\n"});
+        CHECK_EQ(rows(report, "Rpt/Tx"), std::string{"{\"Id\":\"1\",\"Sts\":\"ACCP\"}\n{\"Id\":\"2\",\"Sts\":null}\n"});
+        sc::web::xml_json_options o;
+        o.types = true;
+        o.root = "ignored";
+        sc::web::xml_json_filter f;
+        f.strip_empty = true;
+        CHECK_EQ(rows(report, "Tx", o, f), std::string{"{\"Id\":1,\"Sts\":\"ACCP\"}\n{\"Id\":2}\n{\"Id\":3}\n"});
+        f.drop_keys = {"Id"};
+        CHECK_EQ(rows(report, "Tx", o, f), std::string{"{\"Sts\":\"ACCP\"}\n"}); // empty rows left out
+        CHECK_EQ(rows(report, "Missing"), std::string{});
+        CHECK_EQ(rows("<a><a><a/></a></a>", "a"), std::string{"{\"a\":{\"a\":null}}\n"}); // never inside one found
+        CHECK_THROWS_AS(rows(report, ""), sc::web::error);
+        CHECK_THROWS_AS(rows("<a>", "a"), sc::web::error);
+    }
+
+    SECTION("is_xml");
+    CHECK(sc::web::is_xml("<a/>"));
+    CHECK(sc::web::is_xml(soap));
+    CHECK(!sc::web::is_xml(""));
+    CHECK(!sc::web::is_xml("error code: 522"));
+    CHECK(!sc::web::is_xml("<html><body><p>bad<br></body></html>"));
+    CHECK(!sc::web::is_xml("<a/><b/>"));
+
+    SECTION("json_to_xml: elements, attributes, text, arrays, nulls, numbers as written");
+    CHECK_EQ(xml_of(R"({"a":{"@x":"1","b":["2",null],"c":2.50,"d":true,"e":{"#text":"t","@y":"&<\""},"f":"a&b<c>"}})"),
+             std::string{R"(<a x="1"><b>2</b><b/><c>2.50</c><d>true</d><e y="&amp;&lt;&quot;">t</e><f>a&amp;b&lt;c&gt;</f></a>)"});
+    CHECK_EQ(sc::web::json_to_xml(R"({"a":1})"), std::string{R"(<?xml version="1.0" encoding="UTF-8"?><a>1</a>)"});
+    CHECK_EQ(xml_of(R"({"a":{"b":1,"#text":"x","c":2}})"), std::string{"<a><b>1</b>x<c>2</c></a>"});
+    CHECK_EQ(xml_of(R"({"a":{"@x":null,"b":{}}})"), std::string{"<a><b/></a>"});
+    CHECK_EQ(xml_of(R"({"a":""})"), std::string{"<a/>"});
+    CHECK_EQ(xml_of(R"({"a":"line\nnext\ttab"})"), std::string{"<a>line\nnext\ttab</a>"});
+    CHECK_EQ(xml_of(R"({"a":{"@v":"line\nnext"}})"), std::string{"<a v=\"line&#10;next\"/>"});
+    CHECK_EQ(xml_of(R"({"a":12345678901234567890,"b":-3})", {.root = "r"}), std::string{"<r><a>12345678901234567890</a><b>-3</b></r>"});
+    {
+        sc::web::json_xml_options o;
+        o.nil = true;
+        CHECK_EQ(xml_of(R"({"a":{"b":null}})", o), std::string{R"(<a><b xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:nil="true"/></a>)"});
+        o = {};
+        o.soap = true;
+        o.ns = "http://tempuri.org/";
+        CHECK_EQ(xml_of(R"({"GetInfo":{"Id":"04"},"Other":1})", o),
+                 std::string{R"(<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetInfo xmlns="http://tempuri.org/"><Id>04</Id></GetInfo>)"
+                             R"(<Other xmlns="http://tempuri.org/">1</Other></soap:Body></soap:Envelope>)"});
+        o = {};
+        o.pretty = true;
+        o.attribute_prefix = "_";
+        o.text_key = "value";
+        CHECK_EQ(xml_of(R"({"a":{"_x":"1","b":{"c":["1","2"]},"m":{"value":"t","i":"1"}}})", o),
+                 std::string{"<a x=\"1\">\n  <b>\n    <c>1</c>\n    <c>2</c>\n  </b>\n  <m>t<i>1</i></m>\n</a>"});
+        o = {};
+        o.root = "list";
+        CHECK_EQ(xml_of(R"(["1","2"])", o), std::string{"<list>1</list><list>2</list>"});
+    }
+    CHECK_THROWS_AS(xml_of("not json"), sc::web::error);
+    CHECK_THROWS_AS(xml_of(R"({"a":1,"b":2})"), sc::web::error);       // two roots
+    CHECK_THROWS_AS(xml_of(R"({"a":[[1]]})"), sc::web::error);          // an array in an array
+    CHECK_THROWS_AS(xml_of(R"({"1a":1})"), sc::web::error);             // not a name
+    CHECK_THROWS_AS(xml_of(R"({"a":{"@x":{"y":1}}})"), sc::web::error); // an attribute that isn't text
+    CHECK_THROWS_AS(xml_of(R"({"a":"\u0001"})"), sc::web::error);       // no such character in XML 1.0
+
+    SECTION("json_to_xml and xml_to_json: round trips");
+    {
+        const std::string doc = R"(<a x="1"><b>2</b><b/><c><d>t</d></c><m y="2">text</m></a>)";
+        CHECK_EQ(xml_of(json(doc)), doc);
+        CHECK_EQ(json(xml_of(json(soap))), json(soap));
     }
 
     SECTION("Mistakes throw sc::web::error");

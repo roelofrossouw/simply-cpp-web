@@ -17,6 +17,8 @@ find_or_install_package(LibXml2 libxml2-dev libxml2)
 # Ubuntu's md4cConfig.cmake names md4c-html's library too, so its package comes along (on noble a
 # missing libmd4c-html.so fails the find): both are installed, a list apt gets as two packages.
 find_or_install_package(md4c "libmd4c-dev;libmd4c-html0-dev" md4c)
+# nlohmann/json (header only, sc-core's too) reads the JSON json_to_xml() writes as XML.
+find_or_install_package(nlohmann_json nlohmann-json3-dev nlohmann-json)
 
 set(SOURCE_OBJECTS)
 set(SOURCE_LIBRARIES)
@@ -27,8 +29,9 @@ add_sc_object(style)
 # HTML character references, encoded and decoded as Perl's HTML::HTML5::Entities does; plain C++.
 add_sc_object(html_entities)
 add_sc_object(xml LINK_LIBRARIES LibXml2::LibXml2 PUBLIC_LINK_LIBRARIES LibXml2::LibXml2)
-# XML as compact JSON (SOAP replies into jsonb): one converter for sc-phplib and sc-pglib alike.
-add_sc_object(xml_json LINK_LIBRARIES LibXml2::LibXml2 PUBLIC_LINK_LIBRARIES LibXml2::LibXml2)
+# XML as compact JSON (SOAP replies into jsonb): one converter for sc-phplib and sc-pglib alike;
+# and JSON back as XML (json_xml.cpp).
+add_sc_object(xml_json SOURCES src/json_xml.cpp LINK_LIBRARIES LibXml2::LibXml2 nlohmann_json::nlohmann_json PUBLIC_LINK_LIBRARIES LibXml2::LibXml2)
 # PHP's serialize() format as JSON; plain C++.
 add_sc_object(php_serialize)
 # Markdown as HTML (CommonMark and GitHub's tables, strikethrough, task lists, autolinks).
