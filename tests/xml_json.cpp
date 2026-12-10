@@ -521,6 +521,125 @@ int main() {
         CHECK_EQ(json(xml_of(json(soap))), json(soap));
     }
 
+    SECTION("extra.nocase: patterns, root, rows and value paths ignore ASCII case");
+    {
+        sc::web::xml_json_options o;
+        sc::web::xml_json_filter f;
+        sc::web::xml_json_shape sh;
+        sc::web::xml_json_extra x;
+        x.nocase = true;
+        f.drop_keys = {"secret"};
+        o.root = "result";
+        CHECK_EQ(sc::web::xml_to_json("<r><Result><Secret>1</Secret><Id>2</Id></Result></r>", o, f, sh, x), std::string{R"({"Id":"2"})"});
+        x.nocase = false;
+        CHECK_EQ(sc::web::xml_to_json("<r><Result><Secret>1</Secret><Id>2</Id></Result></r>", o, f, sh, x), std::string{"null"});
+        x.nocase = true;
+        const auto found = sc::web::xml_to_json_rows("<r><ROW>1</ROW><Row>2</Row></r>", "row", {}, {}, {}, x);
+        CHECK_EQ(found.size(), std::size_t{2});
+    }
+
+    SECTION("extra.boolean_values and boolean_keys");
+    {
+        sc::web::xml_json_filter f;
+        sc::web::xml_json_extra x;
+        x.boolean_values = {{"Y", true}, {"N", false}};
+        CHECK_EQ(sc::web::xml_to_json("<a><b>Y</b><c>N</c><d>Yes</d></a>", {}, f, {}, x), std::string{R"({"a":{"b":true,"c":false,"d":"Yes"}})"});
+        x.boolean_keys = {"b"};
+        CHECK_EQ(sc::web::xml_to_json("<a><b>Y</b><c>N</c></a>", {}, f, {}, x), std::string{R"({"a":{"b":true,"c":"N"}})"});
+        x.boolean_keys.clear();
+        f.string_keys = {"c"};
+        CHECK_EQ(sc::web::xml_to_json(R"(<a f="Y"><c>N</c></a>)", {}, f, {}, x), std::string{R"({"a":{"@f":true,"c":"N"}})"});
+    }
+
+    SECTION("extra.number_format: za and en, under number_keys or where types are on");
+    {
+        sc::web::xml_json_options o;
+        sc::web::xml_json_extra x;
+        x.number_format = "za";
+        x.number_keys = {"*"};
+        CHECK_EQ(sc::web::xml_to_json("<a><b>R 1 500,00</b><c>1\xC2\xA0" "234 567</c><d>-R12,5</d><e>1 50</e><f>R</f><g>1500.25</g><h>007</h><i>12 345,</i></a>", o, {}, {}, x),
+                 std::string{R"({"a":{"b":1500.00,"c":1234567,"d":-12.5,"e":"1 50","f":"R","g":1500.25,"h":"007","i":"12 345,"}})"});
+        x.number_format = "en";
+        CHECK_EQ(sc::web::xml_to_json("<a><b>$1,500.00</b><c>US$ 2,000</c><d>1,5</d><e>+3.5</e></a>", o, {}, {}, x),
+                 std::string{R"({"a":{"b":1500.00,"c":2000,"d":"1,5","e":3.5}})"});
+        x.number_keys.clear();
+        CHECK_EQ(sc::web::xml_to_json("<a><b>$1,500</b></a>", o, {}, {}, x), std::string{R"({"a":{"b":"$1,500"}})"});
+        o.types = true;
+        CHECK_EQ(sc::web::xml_to_json("<a><b>$1,500</b></a>", o, {}, {}, x), std::string{R"({"a":{"b":1500}})"});
+        x.number_format = "us";
+        CHECK_THROWS_AS(sc::web::xml_to_json("<a/>", o, {}, {}, x), sc::web::error);
+    }
+
+    SECTION("extra.sort_keys: jsonb's order, the last of a key written twice");
+    {
+        sc::web::xml_json_shape sh;
+        sc::web::xml_json_extra x;
+        x.sort_keys = true;
+        CHECK_EQ(sc::web::xml_to_json(R"(<r><ccc>1</ccc><b x="2"><zz>3</zz><a>4</a></b><aa><q>"x</q></aa><a>5</a></r>)", {}, {}, sh, x),
+                 std::string{R"({"r":{"a":"5","b":{"a":"4","@x":"2","zz":"3"},"aa":{"q":"\"x"},"ccc":"1"}})"});
+        sh.rename = {{"one", "k"}, {"two", "k"}};
+        CHECK_EQ(sc::web::xml_to_json("<r><one>1</one><two>2</two></r>", {}, {}, sh, x), std::string{R"({"r":{"k":"2"}})"});
+        sh.rename.clear();
+        const auto sorted_rows = sc::web::xml_to_json_rows("<r><i><b>1</b><a>2</a></i></r>", "i", {}, {}, sh, x);
+        CHECK_EQ(sorted_rows.size(), std::size_t{1});
+        CHECK_EQ(sorted_rows.back(), std::string{R"({"a":"2","b":"1"})"});
+    }
+
+    SECTION("xml_value: the first match's text, or an attribute's, streamed");
+    {
+        const std::string doc = R"(<r xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Result><Vin> AB&amp;1 </Vin><V n="7"/><Nil i:nil="true">x</Nil>)"
+                                R"(<Deep><x>a</x><y>b</y></Deep><Blank> </Blank></Result></r>)";
+        CHECK_EQ(sc::web::xml_value(doc, "Vin").value_or("-"), std::string{" AB&1 "});
+        sc::web::xml_json_filter f;
+        f.trim = true;
+        CHECK_EQ(sc::web::xml_value(doc, "Result/Vin", {}, f).value_or("-"), std::string{"AB&1"});
+        CHECK_EQ(sc::web::xml_value(doc, "/r/Result/Vin", {}, f).value_or("-"), std::string{"AB&1"});
+        CHECK(!sc::web::xml_value(doc, "/Result/Vin").has_value());
+        CHECK_EQ(sc::web::xml_value(doc, "V/@n").value_or("-"), std::string{"7"});
+        CHECK_EQ(sc::web::xml_value(doc, "@n").value_or("-"), std::string{"7"});
+        CHECK(!sc::web::xml_value(doc, "V/@m").has_value());
+        CHECK(!sc::web::xml_value(doc, "Nil").has_value());
+        CHECK(!sc::web::xml_value(doc, "Blank").has_value());
+        CHECK(!sc::web::xml_value(doc, "Missing").has_value());
+        CHECK_EQ(sc::web::xml_value(doc, "Deep").value_or("-"), std::string{"ab"});
+        sc::web::xml_json_extra x;
+        x.nocase = true;
+        CHECK_EQ(sc::web::xml_value(doc, "vin", {}, f, x).value_or("-"), std::string{"AB&1"});
+        CHECK_EQ(sc::web::xml_value("<a><b>1</b><c>", "b").value_or("-"), std::string{"1"}); // the rest is never read
+        CHECK_THROWS_AS(sc::web::xml_value("<a><c></a><b>1</b>", "b"), sc::web::error);
+        CHECK_THROWS_AS(sc::web::xml_value("not xml", "b"), sc::web::error);
+        CHECK_THROWS_AS(sc::web::xml_value(doc, ""), sc::web::error);
+    }
+
+    SECTION("xml_json_keys: paths, types and counts in the order first seen");
+    {
+        const auto keys = sc::web::xml_json_keys(R"(<r><i n="1"><a>x</a><b/></i><i><a></a><a>y</a></i><e>  </e></r>)");
+        std::string all;
+        for (const auto &key: keys) all += key.path + " " + key.type + " " + std::to_string(key.count) + "\n";
+        CHECK_EQ(all, std::string{"/r object 1\n/r/i array 1\n/r/i/@n string 1\n/r/i/a string 1\n/r/i/b null 1\n/r/i/a array 1\n/r/e null 1\n"});
+        sc::web::xml_json_filter f;
+        f.strip_empty = true;
+        CHECK_EQ(sc::web::xml_json_keys("<r><a/></r>", {}, f).size(), std::size_t{0});
+        const auto empty_keys = sc::web::xml_json_keys(R"(<r a=""/>)");
+        CHECK_EQ(empty_keys.size(), std::size_t{2});
+        CHECK_EQ(empty_keys.back().type, std::string{"empty"});
+    }
+
+    SECTION("xml_json_error: the message as JSON");
+    CHECK_EQ(sc::web::xml_json_error("sc::web: bad \"x\"\n (line 1)"), std::string{R"j({"error":"bad \"x\"\n (line 1)"})j"});
+    try {
+        (void) json("<a><b></a>");
+    } catch (const sc::web::error &e) {
+        CHECK(sc::web::xml_json_error(e.what()).starts_with(R"({"error":")"));
+    }
+
+    SECTION("Streamed rows: the same as the tree gave, mistakes after the last row still throw");
+    {
+        CHECK_EQ(rows("<r><i>1</i><x><i><i>2</i></i></x></r>", "i"), std::string{"\"1\"\n{\"i\":\"2\"}\n"});
+        CHECK_THROWS_AS(rows("<r><i>1</i><b></r>", "i"), sc::web::error);
+        CHECK_EQ(rows(R"(<!DOCTYPE a [<!ENTITY x "inner">]><a><i>[&x;]</i></a>)", "i"), std::string{"\"[inner]\"\n"});
+    }
+
     SECTION("Mistakes throw sc::web::error");
     CHECK_THROWS_AS(json("<a><b></a>"), sc::web::error);
     CHECK_THROWS_AS(json(""), sc::web::error);

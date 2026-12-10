@@ -148,6 +148,26 @@ sc::web::json_to_xml(json, {.soap = true, .ns = "http://tempuri.org/"});   // in
 `"#text"` text, arrays repeated elements, null an empty element (or `xsi:nil` with `nil`), numbers as
 written.
 
+`xml_json_extra` (since 3.5) adds a few more, and there's one value, a key survey and errors as JSON:
+
+```cpp
+sc::web::xml_json_extra extra;
+extra.nocase = true;                                  // every pattern and path ignores ASCII case
+extra.boolean_values = {{"Y", true}, {"N", false}};   // under boolean_keys, if any; never string_keys
+extra.number_format = "za";                           // "R 1 500,00" is 1500.00 ("en": "$1,500.00")
+extra.number_keys = {"*Amount"};                      // none: where types are on
+extra.sort_keys = true;                               // jsonb's key order: the text hashes as stored jsonb
+sc::web::xml_to_json(reply, options, filter, shape, extra);
+
+sc::web::xml_value(reply, "Result/VinOrChassis");     // optional<string>: the first match's text, or "V/@n"
+sc::web::xml_json_keys(reply);                        // [{"/R/Id", "string", 1}, ...]: paths, types, counts
+sc::web::xml_json_error(e.what());                    // {"error":"..."}, for a batch that keeps why
+```
+
+`xml_value` and `xml_to_json_rows` (since 3.5) read the document as a stream: `xml_value` stops at
+the match, and rows are converted and freed one by one (1.5 million rows from 163 MB: 640 MB peak,
+against 2.1 GB for the whole document as JSON).
+
 Text that isn't well-formed XML throws `sc::web::error`; nothing is ever fetched. `php_serialize.h`
 reads PHP's `serialize()` format the same way, as `json_encode()` would write it:
 `sc::web::php_unserialize_json(R"(a:2:{i:0;s:1:"x";i:1;b:1;})")` is `["x",true]`.

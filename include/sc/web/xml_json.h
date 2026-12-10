@@ -3,6 +3,7 @@
 #include <sc/web/xml.h>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -94,6 +95,26 @@ namespace sc::web {
         std::size_t max_depth = 0;
     };
 
+    /// Still more (sc-web 3.5), a struct of its own so the others keep their layout.
+    struct xml_json_extra {
+        /// Every pattern (keys, root, rows' element, value's path) ignores ASCII case.
+        bool nocase = false;
+        /// Text -> true or false, e.g. {{"Y", true}, {"N", false}}; only under boolean_keys when
+        /// there are any, never under string_keys.
+        std::vector<std::pair<std::string, bool>> boolean_values;
+        std::vector<std::string> boolean_keys;
+        /// Numbers as people write them, read under number_keys: "za" (spaces between thousands,
+        /// a decimal comma, or a point when there's no comma: "R 1 500,00" is 1500.00) or "en"
+        /// (commas between thousands, a decimal point: "$1,500.00" is 1500.00). A currency symbol
+        /// (R, ZAR, $, US$, EUR, €, £) and a leading + go. Text that still isn't a plain number
+        /// stays text.
+        std::string number_format;
+        std::vector<std::string> number_keys;
+        /// Objects' keys in jsonb's order (shorter first, then by bytes), one of each (the last),
+        /// so the text hashes as the stored jsonb would.
+        bool sort_keys = false;
+    };
+
     /// XML as compact JSON text: no white space, keys in a fixed order, numbers as written, so the
     /// same document and options always give the same bytes.
     ///
@@ -126,12 +147,49 @@ namespace sc::web {
     [[nodiscard]] std::string xml_to_json(std::string_view xml, const xml_json_options &options, const xml_json_filter &filter,
                                           const xml_json_shape &shape);
 
+    /// The same, with xml_json_extra (sc-web 3.5).
+    [[nodiscard]] std::string xml_to_json(std::string_view xml, const xml_json_options &options, const xml_json_filter &filter,
+                                          const xml_json_shape &shape, const xml_json_extra &extra);
+
     /// Every element element names (a local name or a path, as options.root takes; not looking
     /// inside one found), each as the JSON of its value, in document order: one row for each
     /// <TxInfAndSts> of a pain.002 report, say. With strip_empty, values that come out null are left
     /// out. options.root is not used. Throws sc::web::error as xml_to_json() does.
     [[nodiscard]] std::vector<std::string> xml_to_json_rows(std::string_view xml, std::string_view element, const xml_json_options &options = {},
                                                             const xml_json_filter &filter = {}, const xml_json_shape &shape = {});
+
+    /// The same, with xml_json_extra (sc-web 3.5). Read as a stream: each element found is
+    /// converted and freed before the next, so a large document never sits in memory whole (a
+    /// mistake after the last row still throws).
+    [[nodiscard]] std::vector<std::string> xml_to_json_rows(std::string_view xml, std::string_view element, const xml_json_options &options,
+                                                            const xml_json_filter &filter, const xml_json_shape &shape, const xml_json_extra &extra);
+
+    /// The text of the first element path names ("Result/VinOrChassis", "/Envelope/Body/R/Id",
+    /// as options.root takes), or of its attribute ("Vehicle/@n"): all the text inside, entities
+    /// decoded (filter.trim: without the white space around it). Empty (nothing but white space),
+    /// xsi:nil="true" or not there: nullopt. Read as a stream that stops at the first match, so
+    /// the rest of the document is neither read nor checked. Throws sc::web::error for XML that
+    /// isn't well-formed before that point.
+    [[nodiscard]] std::optional<std::string> xml_value(std::string_view xml, std::string_view path, const xml_json_options &options = {},
+                                                       const xml_json_filter &filter = {}, const xml_json_extra &extra = {});
+
+    /// One key path of a document's JSON: "/R/Vehicle/Make" (array items add no part), what its
+    /// value is ("object", "array", "string", "number", "boolean", "null", or "empty" for "", {}
+    /// and []), and how often it's there.
+    struct xml_json_key {
+        std::string path;
+        std::string type;
+        std::size_t count = 0;
+    };
+
+    /// The keys of xml_to_json()'s JSON for this document and settings, in the order first seen:
+    /// over a table, which keys there are, how often, and how often empty.
+    [[nodiscard]] std::vector<xml_json_key> xml_json_keys(std::string_view xml, const xml_json_options &options = {}, const xml_json_filter &filter = {},
+                                                          const xml_json_shape &shape = {}, const xml_json_extra &extra = {});
+
+    /// {"error":"..."}: the message (without "sc::web: ") as JSON, for a batch that keeps why a
+    /// document couldn't be read.
+    [[nodiscard]] std::string xml_json_error(std::string_view message);
 
     /// Whether the text is well-formed XML with a root element (encoding as xml_json_options has it).
     /// Never throws.
