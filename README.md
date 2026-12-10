@@ -97,6 +97,26 @@ options.types = true;               // true/false and plain numbers (not "04") a
 sc::web::xml_to_json(reply, options);
 ```
 
+`xml_json_filter` (since 3.3) cleans the JSON while it's written, in the same pass: no second walk
+over a tree, so a cleaned reply costs about what a plain one does.
+
+```cpp
+sc::web::xml_json_filter filter;
+filter.strip_empty = true;                            // no null, "", {} or [] keys; nothing left: null
+filter.drop_keys = {"*FieldSpecified", "@type"};      // * and ? patterns on whole keys
+filter.drop_values = {"0001-01-01T00:00:00"};         // keys with exactly this text go
+filter.null_values = {"-"};                           // this text is null
+filter.trim = true;                                   // spaces and line breaks around text go
+filter.nested_xml = true;                             // text that is an XML document becomes its JSON
+filter.type_keys = {"Mass", "Year"};                  // typed by key: only these...
+filter.string_keys = {"*Id"};                         // ...and never these
+sc::web::xml_to_json(reply, options, filter);
+```
+
+An element whose attributes all go reads as if it had none (`<Mass i:type="x">1500</Mass>` with
+`"@type"` dropped is `"1500"`). In arrays only `{}` and `[]` items go: `null` and `""` items keep
+their place, and `drop_values` leaves items alone.
+
 Text that isn't well-formed XML throws `sc::web::error`; nothing is ever fetched. `php_serialize.h`
 reads PHP's `serialize()` format the same way, as `json_encode()` would write it:
 `sc::web::php_unserialize_json(R"(a:2:{i:0;s:1:"x";i:1;b:1;})")` is `["x",true]`.

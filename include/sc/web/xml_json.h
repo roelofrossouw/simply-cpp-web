@@ -28,6 +28,36 @@ namespace sc::web {
         std::string encoding;
     };
 
+    /// What xml_to_json() leaves out or changes as it writes (sc-web 3.3). A separate struct, so
+    /// xml_json_options keeps its layout. Patterns ("keys") take * (any run) and ? (one character)
+    /// and match a whole JSON key: "@name" for an attribute, the element's name (with its prefix when
+    /// options.prefixes is on), "#text".
+    struct xml_json_filter {
+        /// Leave out every key whose value is null, "", {} or [] (xsi:nil="true" elements included),
+        /// at every level, and so any object or array that becomes empty. In an array only {} and []
+        /// items go: null and "" items keep their place. The whole document becomes null when
+        /// nothing is left.
+        bool strip_empty = false;
+        /// Leave out the keys these patterns match, e.g. {"*FieldSpecified", "@type"}.
+        std::vector<std::string> drop_keys;
+        /// Leave out keys whose text is exactly one of these, e.g. {"0001-01-01T00:00:00"}. Array
+        /// items stay.
+        std::vector<std::string> drop_values;
+        /// Text that is exactly one of these becomes null (array items too).
+        std::vector<std::string> null_values;
+        /// Remove spaces, tabs and line breaks around text and attribute values.
+        bool trim = false;
+        /// An element's text that is itself an XML document (escaped XML in a reply) becomes its
+        /// JSON, converted with the same options and filter (but not options.root), up to four
+        /// levels deep. Text that doesn't parse stays text.
+        bool nested_xml = false;
+        /// Only text under keys these patterns match is typed, as options.types does, whatever
+        /// options.types says. An element's "#text" goes by the element's name.
+        std::vector<std::string> type_keys;
+        /// Text under keys these patterns match is never typed (codes with leading zeros, say).
+        std::vector<std::string> string_keys;
+    };
+
     /// XML as compact JSON text: no white space, keys in a fixed order, numbers as written, so the
     /// same document and options always give the same bytes.
     ///
@@ -47,4 +77,12 @@ namespace sc::web {
     ///
     ///     sc::web::xml_to_json(R"(<a x="1"><b>2</b><b/></a>)");   // {"a":{"@x":"1","b":["2",null]}}
     [[nodiscard]] std::string xml_to_json(std::string_view xml, const xml_json_options &options = {});
+
+    /// The same, with the filter applied while it's written (one pass, nothing parsed twice).
+    ///
+    ///     sc::web::xml_json_filter f;
+    ///     f.strip_empty = true;
+    ///     f.drop_keys = {"*Specified"};
+    ///     sc::web::xml_to_json("<a><b/><cSpecified>true</cSpecified><d>1</d></a>", {}, f);   // {"a":{"d":"1"}}
+    [[nodiscard]] std::string xml_to_json(std::string_view xml, const xml_json_options &options, const xml_json_filter &filter);
 }
