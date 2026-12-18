@@ -1,6 +1,6 @@
 #pragma once
 
-#include <sc/web/xml.h> // sc::web::error
+#include <sc/web/error.h>
 
 #include <string>
 #include <string_view>

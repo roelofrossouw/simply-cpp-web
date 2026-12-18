@@ -1,1 +1,1 @@
-C++20 web document formats: XML now (on libxml2), HTML, SVG and CSS to follow, read through STL-style ranges
+C++20 web formats: XML as JSON and back on libxml2, PHP serialize() as JSON, HTML entities, Markdown as HTML (md4c)

@@ -8,7 +8,7 @@ option(SC_WEB_BUILD_TESTS "Build simply-cpp-web tests" ${PROJECT_IS_TOP_LEVEL})
 get_sc_version()
 message(STATUS "SimplyCPP ${SC_MODULE} Version: ${SC_VERSION}")
 
-# The demo's sc::console and sc::params.
+# The build helpers (the library itself doesn't use sc-core).
 find_or_install_package(sc-core simply-cpp-dev simply-cpp 4.0.0)
 # libxml2: CMake's own FindLibXml2 finds Ubuntu's (libxml2-dev) or the one in the macOS SDK, so
 # nothing comes from Homebrew. It stays out of the installed headers.
@@ -24,11 +24,8 @@ set(SOURCE_OBJECTS)
 set(SOURCE_LIBRARIES)
 set(SOURCE_LINK_LIBRARIES)
 
-# CSS declarations, as in a style attribute; plain C++.
-add_sc_object(style)
 # HTML character references, encoded and decoded as Perl's HTML::HTML5::Entities does; plain C++.
 add_sc_object(html_entities)
-add_sc_object(xml LINK_LIBRARIES LibXml2::LibXml2 PUBLIC_LINK_LIBRARIES LibXml2::LibXml2)
 # XML as compact JSON (SOAP replies into jsonb): one converter for sc-phplib and sc-pglib alike;
 # and JSON back as XML (json_xml.cpp).
 add_sc_object(xml_json SOURCES src/json_xml.cpp LINK_LIBRARIES LibXml2::LibXml2 nlohmann_json::nlohmann_json PUBLIC_LINK_LIBRARIES LibXml2::LibXml2)
@@ -49,8 +46,7 @@ if (SC_WEB_BUILD_TESTS)
     add_subdirectory(tests sc-web-test)
 endif ()
 
-add_sc_example(sc-web-xml LINK_LIBRARIES sc::sc-core-shared sc::sc-web-shared)
-
-# libxml2's and md4c's runtime packages (libxml2, or libxml2-16 on resolute; libmd4c0) come from dpkg-shlibdeps. The
-# library doesn't use sc-core; the demo loads libsc-core-shared (simply-cpp).
-package_sc_module(DEPENDS "simply-cpp (>= 4.0.0~)" DEV_DEPENDS "libxml2-dev, libmd4c-dev, libmd4c-html0-dev")
+# libxml2's and md4c's runtime packages (libxml2, or libxml2-16 on resolute; libmd4c0) come from dpkg-shlibdeps.
+# The XML reader (sc::web::document, element, style) moved to sc-xml in 4.0.0; its demo sc-web-xml went
+# with it (sc-xml-read), so the tools package no longer has a program.
+package_sc_module(DEV_DEPENDS "libxml2-dev, libmd4c-dev, libmd4c-html0-dev")

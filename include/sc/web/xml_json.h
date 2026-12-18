@@ -1,6 +1,6 @@
 #pragma once
 
-#include <sc/web/xml.h>
+#include <sc/web/error.h>
 
 #include <cstddef>
 #include <optional>
@@ -129,7 +129,7 @@ namespace sc::web {
     ///  - Strings are escaped as JSON needs (" \ and control characters) and nothing else: UTF-8
     ///    stays as it is, "/" isn't escaped.
     ///
-    /// Throws sc::web::error for text that isn't well-formed XML, as document::parse() does.
+    /// Throws sc::web::error for text that isn't well-formed XML, saying what and on which line.
     /// Nothing is ever fetched (no network, no external DTD or entity).
     ///
     ///     sc::web::xml_to_json(R"(<a x="1"><b>2</b><b/></a>)");   // {"a":{"@x":"1","b":["2",null]}}

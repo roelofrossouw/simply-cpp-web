@@ -1,9 +1,13 @@
 # simply-cpp-web
 
-C++20 reading of the web's document formats, through ranges that feel like the
-standard library's. XML (and XML as JSON) now, on [libxml2](https://gitlab.gnome.org/GNOME/libxml2)
-(the parser PostgreSQL, the GNOME desktop and much of Linux use); HTML, and CSS
-for styles, are planned. sc-graphics reads SVG with it into an `sc::graphics::drawing`.
+C++20 web formats: XML as JSON and JSON back as XML on [libxml2](https://gitlab.gnome.org/GNOME/libxml2)
+(the parser PostgreSQL, the GNOME desktop and much of Linux use), PHP's `serialize()` format as
+JSON, HTML character references, and Markdown as HTML. sc-phplib and sc-pglib convert XML with it.
+
+Reading XML through ranges (`sc::web::document`, `element`, `style`) moved to
+[sc-xml](https://github.com/roelofrossouw/simply-cpp-xml) in 4.0.0, as `sc::xml::document`,
+`sc::xml::element` and `sc::xml::style`, so drawing and office modules read XML without the web
+stack.
 
 **Documentation:** the [simply-cpp wiki](https://github.com/roelofrossouw/simply-cpp/wiki) has a [Web formats guide](https://github.com/roelofrossouw/simply-cpp/wiki/Web) and the [sc-web reference](https://github.com/roelofrossouw/simply-cpp/wiki/Reference-sc-web), plus [getting started](https://github.com/roelofrossouw/simply-cpp/wiki/Getting-Started) for the whole suite.
 
@@ -14,62 +18,6 @@ find_package(sc-web CONFIG REQUIRED)
 
 target_link_libraries(myapp PRIVATE sc::sc-web-shared)
 ```
-
-```cpp
-#include <sc/web/xml.h>
-
-const auto doc = sc::web::document::load("drawing.svg");   // or parse(text); sc::web::error says where it's wrong
-const auto svg = doc.root();
-svg.name();                                     // "svg", without a namespace prefix
-svg.is("svg");                                  // the same, as a check
-// Attributes by key, as a map; children and text through calls:
-svg["width"];                                   // an attribute by key: "200", or empty when it has none
-svg.attribute("width");                         // std::optional<std::string_view>, to tell missing from empty
-svg.attribute("height", "100");                 // or with a fallback
-svg.contains("viewBox");
-for (const auto &[name, value]: svg.attributes()) { /* in document order */ }
-for (const auto child: svg.children()) { /* elements only: no text or comments */ }
-for (const auto rect: svg.children("rect")) { /* by name */ }
-const auto children = svg.children();           // a std::ranges::forward_range
-std::ranges::find_if(children, [](const auto &e) { return e.attribute("id") == "logo"; });
-svg.child("title")->text();                     // all the text inside, entities decoded
-use["xlink:href"];                              // a prefixed attribute, by its name as written
-```
-
-### Styles
-
-`element.style()` parses its `style="..."` attribute, and `sc::web::style{text}` any CSS
-declarations, into something read like a `std::map`:
-
-```cpp
-#include <sc/web/style.h>   // xml.h includes it
-
-const auto style = rect.style();       // empty when it has no style attribute
-style["fill"];                         // "#2a6f97", or empty
-style.contains("stroke");
-style.value("stroke");                 // std::optional, to tell missing from empty
-for (const auto &[name, value]: style) { /* in order */ }
-```
-
-Property names are case-insensitive, as CSS's are (kept lowercased); values stay as written,
-trimmed. A `;` inside quotes or parentheses doesn't end a declaration, so
-`url(data:image/png;base64,...)` stays whole; comments are dropped, `!important` comes off the
-value, and a property given twice keeps its last value.
-
-### Lifetimes
-
-An element is a cheap handle that keeps its document alive, and so are the iterators, so the
-names and values it gives (`std::string_view`s into the document) stay valid while you hold one.
-Called on a temporary element or style, the same accessors give `std::string` copies instead, so
-`load(file).root().name()` and `el.style()["fill"] == "red"` are safe too.
-
-### Safety
-
-**Safe by default:** parsing never fetches anything, over the network or from
-a file (no external DTD or entity), and libxml2 limits how far a document's
-own entities may expand. Those entities, the predefined ones and character
-references are decoded in text and values; text in another encoding comes as
-UTF-8.
 
 ## XML as JSON
 
@@ -168,7 +116,7 @@ sc::web::xml_json_error(e.what());                    // {"error":"..."}, for a 
 the match, and rows are converted and freed one by one (1.5 million rows from 163 MB: 640 MB peak,
 against 2.1 GB for the whole document as JSON).
 
-Text that isn't well-formed XML throws `sc::web::error`; nothing is ever fetched. `php_serialize.h`
+Text that isn't well-formed XML throws `sc::web::error` (`<sc/web/error.h>`); nothing is ever fetched. `php_serialize.h`
 reads PHP's `serialize()` format the same way, as `json_encode()` would write it:
 `sc::web::php_unserialize_json(R"(a:2:{i:0;s:1:"x";i:1;b:1;})")` is `["x",true]`.
 
@@ -205,65 +153,11 @@ page.headings()[0].id;       // "report"
 sc::web::markdown::anchor("6.4 Backup layers");   // "64-backup-layers"
 ```
 
-## Demo
-
-`sc-web-xml` reads an XML file, or without one a small SVG of its own, and
-shows its root, attributes, children and text. It is installed with the
-runtime package (`simply-cpp-web`):
-
-<!-- sc-example: examples/sc-web-xml.cpp -->
-```cpp
-sc::console::heading("Parsing");
-const auto doc = file ? sc::web::document::load(file->get<std::string>())
-                      : sc::web::document::parse(R"(<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100">)"
-                                                 R"(<title>A badge &amp; a dot</title>)"
-                                                 R"(<rect width="200" height="100" rx="12" style="fill: steelblue; stroke: none"/>)"
-                                                 R"(<circle cx="50" cy="50" r="20" fill="gold"/>)"
-                                                 R"(<use xlink:href="#dot" x="100"/>)"
-                                                 R"(<text x="90" y="60">simply <tspan font-weight="bold">cpp</tspan></text></svg>)");
-sc::console::step(file ? "auto doc = sc::web::document::load(file);" : "auto doc = sc::web::document::parse(svg);");
-const auto root = doc.root();
-SC_SHOW(root.name());
-SC_SHOW(root["width"]);                 // an attribute by key, empty when it has none
-SC_SHOW(root.attribute("depth", "?"));  // or with a fallback; attribute(name) is an optional
-
-sc::console::heading("Attributes: a range of {name, value}");
-for (const auto &[name, value]: root.attributes()) sc::console::note(std::string{name} + " = " + std::string{value});
-
-sc::console::heading("Children: a range of elements");
-for (const auto child: root.children()) sc::console::note(std::string{child.name()} + " on line " + std::to_string(child.line()));
-SC_SHOW(std::ranges::distance(root.children("rect")));                                 // filtered by name
-const auto children = root.children();
-const auto gold = std::ranges::find_if(children, [](const auto &e) { return e.attribute("fill") == "gold"; });
-if (gold != children.end()) SC_SHOW((*gold).name());
-
-sc::console::heading("Text, entities decoded");
-if (const auto title = root.child("title")) SC_SHOW(title->text());
-if (const auto text = root.child("text")) SC_SHOW(text->text());                       // its tspan's text too
-if (const auto use = root.child("use")) SC_SHOW((*use)["xlink:href"]);                 // a prefixed attribute
-
-sc::console::heading("A style attribute, read like a map");
-if (const auto rect = root.child("rect")) {
-    const auto style = rect->style();
-    SC_SHOW(style["fill"]);
-    SC_SHOW(style.contains("stroke"));
-    for (const auto &[name, value]: style) sc::console::note(name + ": " + value);
-}
-
-sc::console::heading("A mistake");
-try {
-    (void) sc::web::document::parse("<svg><rect></svg>");
-} catch (const sc::web::error &mistake) {
-    sc::console::note(mistake.what());
-}
-```
-<!-- /sc-example -->
-
 ## Building locally
 
 Run `bash scripts/install.sh` to configure, build, test, package and install.
-It needs libxml2: `libxml2-dev` on Ubuntu (installed if missing); the macOS
-SDK has it, so nothing comes from Homebrew.
+It needs libxml2 (`libxml2-dev` on Ubuntu, installed if missing; the macOS
+SDK has it) and md4c (`libmd4c-dev`, or Homebrew's `md4c`).
 
 ```bash
 sudo curl -fsSL https://apt.roelof.co.za/setup.sh | bash
